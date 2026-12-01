@@ -2,8 +2,8 @@ from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 import yt_dlp
+import imageio_ffmpeg
 import os
-import uuid
 import sqlite3
 
 app = FastAPI()
@@ -18,6 +18,9 @@ app.add_middleware(
 DB_PATH = "playlists.db"
 DOWNLOAD_DIR = "downloads"
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+
+# پیدا کردن مسیر FFmpeg نصب شده با پکیج پایتون
+FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)
@@ -35,7 +38,6 @@ def init_db():
 
 init_db()
 
-# 🔴 تابع جستجو و دانلود آهنگ کامل از یوتیوب
 @app.get("/search")
 def search_songs(q: str = Query(...)):
     ydl_opts = {
@@ -46,11 +48,11 @@ def search_songs(q: str = Query(...)):
             'preferredcodec': 'mp3',
             'preferredquality': '320',
         }],
+        'ffmpeg_location': FFMPEG_PATH, # 👈 استفاده از FFmpeg نصب شده
         'quiet': True,
         'no_warnings': True,
         'default_search': 'ytsearch1',
         'noplaylist': True,
-        # 🔴 اینجا فایل کوکی رو معرفی می‌کنیم
         'cookiefile': 'cookies.txt',
     }
 
@@ -62,20 +64,18 @@ def search_songs(q: str = Query(...)):
             
             mp3_path = os.path.join(DOWNLOAD_DIR, f"{info['id']}.mp3")
             
-            # برگردوندن لینک دانلود فایل برای مینی‌اپ
             return {
                 "results": [{
                     "id": info['id'],
                     "title": info.get('title', 'Unknown'),
                     "artist": info.get('uploader', 'Unknown'),
                     "cover": info.get('thumbnail', 'https://via.placeholder.com/140'),
-                    "preview": f"/download/{info['id']}.mp3" # لینک دانلود از سرور خودمون
+                    "preview": f"/download/{info['id']}.mp3"
                 }]
             }
     except Exception as e:
         return {"error": str(e)}
 
-# 🔴 مسیر جدید برای دانلود فایل MP3
 @app.get("/download/{filename}")
 def download_file(filename: str):
     file_path = os.path.join(DOWNLOAD_DIR, filename)
@@ -85,7 +85,6 @@ def download_file(filename: str):
 
 @app.get("/trending")
 def get_trending():
-    # برای سادگی فعلاً همون سرچ یه آهنگ ترند رو برمی‌گردونیم
     return search_songs("trending music 2026")
 
 @app.post("/add_song")
