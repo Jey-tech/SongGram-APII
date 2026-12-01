@@ -16,7 +16,6 @@ app.add_middleware(
 DEEZER_API = "https://api.deezer.com"
 DB_PATH = "playlists.db"
 
-# ✅ ساخت دیتابیس در صورت وجود نداشتن (برای Render)
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -38,34 +37,15 @@ def search_songs(q: str = Query(...)):
     url = f"{DEEZER_API}/search?q={q}&limit=10"
     response = requests.get(url)
     data = response.json()
-    results = []
-    for track in data.get('data', []):
-        results.append({
-            "id": track['id'],
-            "title": track['title'],
-            "artist": track['artist']['name'],
-            "cover": track['album']['cover_medium'],
-            "preview": track['preview']
-        })
-    return {"results": results}
+    return {"results": [{"id": t['id'], "title": t['title'], "artist": t['artist']['name'], "cover": t['album']['cover_medium'], "preview": t['preview']} for t in data.get('data', [])]}
 
 @app.get("/trending")
 def get_trending():
     url = f"{DEEZER_API}/chart/0/tracks?limit=10"
     response = requests.get(url)
     data = response.json()
-    results = []
-    for track in data.get('data', []):
-        results.append({
-            "id": track['id'],
-            "title": track['title'],
-            "artist": track['artist']['name'],
-            "cover": track['album']['cover_medium'],
-            "preview": track['preview']
-        })
-    return {"results": results}
+    return {"results": [{"id": t['id'], "title": t['title'], "artist": t['artist']['name'], "cover": t['album']['cover_medium'], "preview": t['preview']} for t in data.get('data', [])]}
 
-# ✅ اضافه کردن مسیر برای ذخیره آهنگ از ربات
 @app.post("/add_song")
 def add_song(user_id: int, file_id: str, title: str):
     conn = sqlite3.connect(DB_PATH)
