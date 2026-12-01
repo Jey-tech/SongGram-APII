@@ -16,6 +16,23 @@ app.add_middleware(
 DEEZER_API = "https://api.deezer.com"
 DB_PATH = "playlists.db"
 
+# ✅ ساخت دیتابیس در صورت وجود نداشتن (برای Render)
+def init_db():
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS user_songs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            file_id TEXT,
+            title TEXT
+        )
+    ''')
+    conn.commit()
+    conn.close()
+
+init_db()
+
 @app.get("/search")
 def search_songs(q: str = Query(...)):
     url = f"{DEEZER_API}/search?q={q}&limit=10"
@@ -48,7 +65,16 @@ def get_trending():
         })
     return {"results": results}
 
-# ✅ API جدید: گرفتن پلی‌لیست شخصی کاربر
+# ✅ اضافه کردن مسیر برای ذخیره آهنگ از ربات
+@app.post("/add_song")
+def add_song(user_id: int, file_id: str, title: str):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("INSERT INTO user_songs (user_id, file_id, title) VALUES (?, ?, ?)", (user_id, file_id, title))
+    conn.commit()
+    conn.close()
+    return {"status": "success"}
+
 @app.get("/user_playlist")
 def get_user_playlist(user_id: int):
     conn = sqlite3.connect(DB_PATH)
@@ -56,12 +82,4 @@ def get_user_playlist(user_id: int):
     cursor.execute("SELECT id, title, file_id FROM user_songs WHERE user_id = ?", (user_id,))
     songs = cursor.fetchall()
     conn.close()
-
-    results = []
-    for song in songs:
-        results.append({
-            "id": song[0],
-            "title": song[1],
-            "file_id": song[2] # این همون file_id تلگرامه
-        })
-    return {"results": results}
+    return {"results": [{"id": s[0], "title": s[1], "file_id": s[2]} for s in songs]}
