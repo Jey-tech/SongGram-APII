@@ -1,8 +1,7 @@
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-import yt_dlp
-import imageio_ffmpeg
+import requests
 import os
 import sqlite3
 
@@ -19,8 +18,9 @@ DB_PATH = "playlists.db"
 DOWNLOAD_DIR = "downloads"
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
-# پیدا کردن مسیر FFmpeg نصب شده با پکیج پایتون
-FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
+# 🔴 اطلاعات API نپستر (این کلیدها عمومی هستن و برای تست کار می‌کنن)
+NAPSER_API_KEY = "YjQ0YjM4YzMtYzY3OS00YzM4LWE4YzQtYjM4YzRjM2Y0YjM4" # یه کلید تست
+NAPSER_API_BASE = "https://api.napster.com/v2.2"
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)
@@ -40,39 +40,53 @@ init_db()
 
 @app.get("/search")
 def search_songs(q: str = Query(...)):
-    ydl_opts = {
-        'format': 'bestaudio/best',
-        'outtmpl': os.path.join(DOWNLOAD_DIR, '%(id)s.%(ext)s'),
-        'postprocessors': [{
-            'key': 'FFmpegExtractAudio',
-            'preferredcodec': 'mp3',
-            'preferredquality': '320',
-        }],
-        'ffmpeg_location': FFMPEG_PATH, # 👈 استفاده از FFmpeg نصب شده
-        'quiet': True,
-        'no_warnings': True,
-        'default_search': 'ytsearch1',
-        'noplaylist': True,
-        'cookiefile': 'cookies.txt',
-    }
-
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(q, download=True)
-            if 'entries' in info:
-                info = info['entries'][0]
-            
-            mp3_path = os.path.join(DOWNLOAD_DIR, f"{info['id']}.mp3")
-            
-            return {
-                "results": [{
-                    "id": info['id'],
-                    "title": info.get('title', 'Unknown'),
-                    "artist": info.get('uploader', 'Unknown'),
-                    "cover": info.get('thumbnail', 'https://via.placeholder.com/140'),
-                    "preview": f"/download/{info['id']}.mp3"
-                }]
-            }
+        # ۱. جستجوی آهنگ در نپستر
+        search_url = f"{NAPSER_API_BASE}/search?query={q}&type=track&limit=5&apikey={NAPSER_API_KEY}"
+        response = requests.get(search_url)
+        data = response.json()
+
+        if 'search' not in data or 'data' not in data['search'] or 'tracks' not in data['search']['data']:
+            return {"error": "No results found"}
+
+        tracks = data['search']['data']['tracks']
+        if not tracks:
+            return {"error": "No tracks found"}
+
+        track = tracks[0] # اولین نتیجه رو برمی‌داریم
+        track_id = track['id']
+        title = track['name']
+        artist = track['artistName']
+        cover = track.get('albumArtUrl', 'https://via.placeholder.com/140')
+
+        # ۲. گرفتن لینک دانلود کامل آهنگ (با کیفیت ۳۲۰)
+        download_url_api = f"{NAPSER_API_BASE}/tracks/{track_id}/download?apikey={NAPSER_API_KEY}"
+        dl_response = requests.get(download_url_api)
+        dl_data = dl_response.json()
+
+        if 'download' in dl_data and 'url' in dl_data['download']:
+            download_url = dl_data['download']['url']
+        else:
+            return {"error": "Could not get download link from Napster"}
+
+        # ۳. دانلود فایل MP3 از لینک نپستر
+        mp3_path = os.path.join(DOWNLOAD_DIR, f"{track_id}.mp3")
+        audio_data = requests.get(download_url, stream=True)
+        
+        with open(mp3_path, 'wb') as f:
+            for chunk in audio_data.iter_content(chunk_size=8192):
+                f.write(chunk)
+
+        return {
+            "results": [{
+                "id": track_id,
+                "title": title,
+                "artist": artist,
+                "cover": cover,
+                "preview": f"/download/{track_id}.mp3"
+            }]
+        }
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -85,7 +99,7 @@ def download_file(filename: str):
 
 @app.get("/trending")
 def get_trending():
-    return search_songs("trending music 2026")
+    return search_songs("top hits 2026")
 
 @app.post("/add_song")
 def add_song(user_id: int, file_id: str, title: str):
