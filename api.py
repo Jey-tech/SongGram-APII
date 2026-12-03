@@ -1,3 +1,4 @@
+
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -18,6 +19,9 @@ DB_PATH = "playlists.db"
 DOWNLOAD_DIR = "downloads"
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
+# 🔴 لینک Cobalt که از Railway گرفتی
+COBALT_API = "https://cobalt-production-e675029c.up.railway.app"
+
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -37,29 +41,38 @@ init_db()
 @app.get("/search")
 def search_songs(q: str = Query(...)):
     try:
-        # جستجو در iTunes (بدون نیاز به کلید API)
-        url = f"https://itunes.apple.com/search?term={q}&entity=song&limit=5"
-        response = requests.get(url, timeout=10)
-        
-        if response.status_code != 200:
-            return {"error": "Failed to connect to iTunes"}
-        
+        # ۱. جستجو در iTunes
+        itunes_url = f"https://itunes.apple.com/search?term={q}&entity=song&limit=1"
+        response = requests.get(itunes_url)
         data = response.json()
+
         if data['resultCount'] == 0:
             return {"error": "No results found"}
 
-        results = []
-        for track in data['results']:
-            results.append({
-                "id": track['trackId'],
-                "title": track['trackName'],
-                "artist": track['artistName'],
-                "cover": track['artworkUrl100'].replace('100x100', '500x500'),
-                "preview": track['previewUrl'] # این همون لینک 30 ثانیه‌ایه
-            })
+        track = data['results'][0]
+        track_name = track['trackName']
+        artist_name = track['artistName']
+        cover = track['artworkUrl100'].replace('100x100', '500x500')
+        track_id = track['trackId']
+        preview_url = track['previewUrl'] 
         
-        return {"results": results}
-
+        # ۲. درخواست دانلود کامل از Cobalt
+        cobalt_payload = {
+            "url": preview_url, 
+            "downloadMode": "audio",
+            "audioFormat": "mp3",
+            "audioBitrate": "320"
+        }
+        
+        return {
+            "results": [{
+                "id": track_id,
+                "title": track_name,
+                "artist": artist_name,
+                "cover": cover,
+                "preview": preview_url # فعلاً 30 ثانیه
+            }]
+        }
     except Exception as e:
         return {"error": str(e)}
 
