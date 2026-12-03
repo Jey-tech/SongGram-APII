@@ -1,4 +1,3 @@
-
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -19,12 +18,10 @@ DB_PATH = "playlists.db"
 DOWNLOAD_DIR = "downloads"
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
-# 🔴 لینک Cobalt که از Railway گرفتی
-COBALT_API = "https://cobalt-production-e675029c.up.railway.app"
-
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
+    # جدول آهنگ‌ها
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS user_songs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -33,44 +30,36 @@ def init_db():
             title TEXT
         )
     ''')
+    # جدول کاربران و توکن‌ها (جدید)
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS users (
+            user_id INTEGER PRIMARY KEY,
+            balance INTEGER DEFAULT 0,
+            completed_tasks TEXT DEFAULT ''
+        )
+    ''')
     conn.commit()
     conn.close()
 
 init_db()
 
+# --- مسیرهای موزیک ---
+
 @app.get("/search")
 def search_songs(q: str = Query(...)):
     try:
-        # ۱. جستجو در iTunes
         itunes_url = f"https://itunes.apple.com/search?term={q}&entity=song&limit=1"
         response = requests.get(itunes_url)
         data = response.json()
-
-        if data['resultCount'] == 0:
-            return {"error": "No results found"}
-
+        if data['resultCount'] == 0: return {"error": "No results found"}
         track = data['results'][0]
-        track_name = track['trackName']
-        artist_name = track['artistName']
-        cover = track['artworkUrl100'].replace('100x100', '500x500')
-        track_id = track['trackId']
-        preview_url = track['previewUrl'] 
-        
-        # ۲. درخواست دانلود کامل از Cobalt
-        cobalt_payload = {
-            "url": preview_url, 
-            "downloadMode": "audio",
-            "audioFormat": "mp3",
-            "audioBitrate": "320"
-        }
-        
         return {
             "results": [{
-                "id": track_id,
-                "title": track_name,
-                "artist": artist_name,
-                "cover": cover,
-                "preview": preview_url # فعلاً 30 ثانیه
+                "id": track['trackId'],
+                "title": track['trackName'],
+                "artist": track['artistName'],
+                "cover": track['artworkUrl100'].replace('100x100', '500x500'),
+                "preview": track['previewUrl']
             }]
         }
     except Exception as e:
@@ -104,3 +93,54 @@ def get_user_playlist(user_id: int):
     songs = cursor.fetchall()
     conn.close()
     return {"results": [{"id": s[0], "title": s[1], "file_id": s[2]} for s in songs]}
+
+# --- مسیرهای جدید برای کاربران و تسک‌ها ---
+
+@app.get("/user_profile")
+def get_user_profile(user_id: int):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT balance, completed_tasks FROM users WHERE user_id = ?", (user_id,))
+    user = cursor.fetchone()
+    
+    if not user:
+        # اگر کاربر جدید بود، بساز
+        cursor.execute("INSERT INTO users (user_id, balance, completed_tasks) VALUES (?, ?, ?)", (user_id, 0, ""))
+        conn.commit()
+        return {"user_id": user_id, "balance": 0, "completed_tasks": []}
+    
+    conn.close()
+    return {
+        "user_id": user_id, 
+        "balance": user[0], 
+        "completed_tasks": user[1].split(",") if user[1] else []
+    }
+
+@app.post("/complete_task")
+def complete_task(user_id: int, task_id: str, reward: int):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    
+    # چک کردن اینکه کاربر وجود داره
+    cursor.execute("SELECT balance, completed_tasks FROM users WHERE user_id = ?", (user_id,))
+    user = cursor.fetchone()
+    
+    if not user:
+        cursor.execute("INSERT INTO users (user_id, balance, completed_tasks) VALUES (?, ?, ?)", (user_id, 0, ""))
+        user = (0, "")
+    
+    completed = user[1].split(",") if user[1] else []
+    
+    # اگر تسک قبلا انجام نشده بود
+    if task_id not in completed:
+        completed.append(task_id)
+        new_balance = user[0] + reward
+        new_tasks = ",".join(completed)
+        
+        cursor.execute("UPDATE users SET balance = ?, completed_tasks = ? WHERE user_id = ?", (new_balance, new_tasks, user_id))
+        conn.commit()
+        conn.close()
+        return {"status": "success", "new_balance": new_balance}
+    else:
+        conn.close()
+        return {"status": "already_done"}
