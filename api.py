@@ -30,7 +30,7 @@ def init_db():
             title TEXT
         )
     ''')
-    # جدول کاربران و توکن‌ها (جدید)
+    # جدول کاربران و توکن‌ها
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS users (
             user_id INTEGER PRIMARY KEY,
@@ -94,7 +94,7 @@ def get_user_playlist(user_id: int):
     conn.close()
     return {"results": [{"id": s[0], "title": s[1], "file_id": s[2]} for s in songs]}
 
-# --- مسیرهای جدید برای کاربران و تسک‌ها ---
+# --- مسیرهای کاربران و تسک‌ها ---
 
 @app.get("/user_profile")
 def get_user_profile(user_id: int):
@@ -104,9 +104,9 @@ def get_user_profile(user_id: int):
     user = cursor.fetchone()
     
     if not user:
-        # اگر کاربر جدید بود، بساز
         cursor.execute("INSERT INTO users (user_id, balance, completed_tasks) VALUES (?, ?, ?)", (user_id, 0, ""))
         conn.commit()
+        conn.close()
         return {"user_id": user_id, "balance": 0, "completed_tasks": []}
     
     conn.close()
@@ -121,7 +121,6 @@ def complete_task(user_id: int, task_id: str, reward: int):
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     
-    # چک کردن اینکه کاربر وجود داره
     cursor.execute("SELECT balance, completed_tasks FROM users WHERE user_id = ?", (user_id,))
     user = cursor.fetchone()
     
@@ -131,7 +130,6 @@ def complete_task(user_id: int, task_id: str, reward: int):
     
     completed = user[1].split(",") if user[1] else []
     
-    # اگر تسک قبلا انجام نشده بود
     if task_id not in completed:
         completed.append(task_id)
         new_balance = user[0] + reward
