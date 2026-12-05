@@ -103,6 +103,16 @@ def get_user_playlist(user_id: int):
     conn.close()
     return {"results": [{"id": s[0], "title": s[1], "file_url": s[2]} for s in songs]}
 
+# 🔴 مسیر جدید برای حذف آهنگ
+@app.delete("/delete_song/{song_id}")
+def delete_song(song_id: int, user_id: int):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM user_songs WHERE id = ? AND user_id = ?", (song_id, user_id))
+    conn.commit()
+    conn.close()
+    return {"status": "deleted"}
+
 # --- مسیرهای کاربران ---
 
 @app.get("/user_profile")
