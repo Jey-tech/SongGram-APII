@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 import requests
@@ -21,16 +21,15 @@ os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
-    # جدول آهنگ‌ها
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS user_songs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER,
             file_id TEXT,
-            title TEXT
+            title TEXT,
+            file_url TEXT
         )
     ''')
-    # جدول کاربران و توکن‌ها
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS users (
             user_id INTEGER PRIMARY KEY,
@@ -65,6 +64,29 @@ def search_songs(q: str = Query(...)):
     except Exception as e:
         return {"error": str(e)}
 
+@app.get("/trending")
+def get_trending():
+    return search_songs("top hits 2026")
+
+@app.post("/upload_audio")
+async def upload_audio(user_id: int, title: str, file: UploadFile = File(...)):
+    try:
+        file_location = os.path.join(DOWNLOAD_DIR, f"{user_id}_{title}.mp3")
+        with open(file_location, "wb+") as file_object:
+            file_object.write(await file.read())
+        
+        file_url = f"/download/{user_id}_{title}.mp3"
+        
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute("INSERT INTO user_songs (user_id, file_id, title, file_url) VALUES (?, ?, ?, ?)", (user_id, "uploaded", title, file_url))
+        conn.commit()
+        conn.close()
+        
+        return {"status": "success", "file_url": file_url}
+    except Exception as e:
+        return {"error": str(e)}
+
 @app.get("/download/{filename}")
 def download_file(filename: str):
     file_path = os.path.join(DOWNLOAD_DIR, filename)
@@ -72,29 +94,16 @@ def download_file(filename: str):
         return FileResponse(file_path, media_type='audio/mpeg')
     return {"error": "File not found"}
 
-@app.get("/trending")
-def get_trending():
-    return search_songs("top hits 2026")
-
-@app.post("/add_song")
-def add_song(user_id: int, file_id: str, title: str):
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("INSERT INTO user_songs (user_id, file_id, title) VALUES (?, ?, ?)", (user_id, file_id, title))
-    conn.commit()
-    conn.close()
-    return {"status": "success"}
-
 @app.get("/user_playlist")
 def get_user_playlist(user_id: int):
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
-    cursor.execute("SELECT id, title, file_id FROM user_songs WHERE user_id = ?", (user_id,))
+    cursor.execute("SELECT id, title, file_url FROM user_songs WHERE user_id = ?", (user_id,))
     songs = cursor.fetchall()
     conn.close()
-    return {"results": [{"id": s[0], "title": s[1], "file_id": s[2]} for s in songs]}
+    return {"results": [{"id": s[0], "title": s[1], "file_url": s[2]} for s in songs]}
 
-# --- مسیرهای کاربران و تسک‌ها ---
+# --- مسیرهای کاربران ---
 
 @app.get("/user_profile")
 def get_user_profile(user_id: int):
@@ -102,39 +111,28 @@ def get_user_profile(user_id: int):
     cursor = conn.cursor()
     cursor.execute("SELECT balance, completed_tasks FROM users WHERE user_id = ?", (user_id,))
     user = cursor.fetchone()
-    
     if not user:
         cursor.execute("INSERT INTO users (user_id, balance, completed_tasks) VALUES (?, ?, ?)", (user_id, 0, ""))
         conn.commit()
         conn.close()
         return {"user_id": user_id, "balance": 0, "completed_tasks": []}
-    
     conn.close()
-    return {
-        "user_id": user_id, 
-        "balance": user[0], 
-        "completed_tasks": user[1].split(",") if user[1] else []
-    }
+    return {"user_id": user_id, "balance": user[0], "completed_tasks": user[1].split(",") if user[1] else []}
 
 @app.post("/complete_task")
 def complete_task(user_id: int, task_id: str, reward: int):
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
-    
     cursor.execute("SELECT balance, completed_tasks FROM users WHERE user_id = ?", (user_id,))
     user = cursor.fetchone()
-    
     if not user:
         cursor.execute("INSERT INTO users (user_id, balance, completed_tasks) VALUES (?, ?, ?)", (user_id, 0, ""))
         user = (0, "")
-    
     completed = user[1].split(",") if user[1] else []
-    
     if task_id not in completed:
         completed.append(task_id)
         new_balance = user[0] + reward
         new_tasks = ",".join(completed)
-        
         cursor.execute("UPDATE users SET balance = ?, completed_tasks = ? WHERE user_id = ?", (new_balance, new_tasks, user_id))
         conn.commit()
         conn.close()
